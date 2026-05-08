@@ -174,7 +174,7 @@ def encrypt(plaintext: bytes, pub_key: Point) -> bytes:
       5. Compute MAC tag T = HMAC-SHA256(K, R_bytes || C)
       6. Output: R_bytes (64) || T (32) || C
     """
-    from .hmac_impl import hmac_sha256
+    from .hmac_impl import compute_mac
 
     r = int.from_bytes(os.urandom(32), 'big') % (N - 1) + 1
     R = scalar_mult(r, G)
@@ -184,7 +184,7 @@ def encrypt(plaintext: bytes, pub_key: Point) -> bytes:
 
     R_bytes = R.x.to_bytes(32, 'big') + R.y.to_bytes(32, 'big')  # 64 bytes
     C = _xor_stream(K, plaintext)
-    T = hmac_sha256(K, R_bytes + C)   # 32-byte MAC
+    T = compute_mac(K, R_bytes + C)   # 32-byte SHA-256 MAC
 
     return R_bytes + T + C
 
@@ -198,7 +198,7 @@ def decrypt(ciphertext: bytes, priv_key: int) -> bytes:
       4. Verify MAC T
       5. Decrypt: plaintext = XOR_stream(K, C)
     """
-    from .hmac_impl import hmac_sha256, verify_hmac
+    from .hmac_impl import compute_mac, verify_mac
 
     if len(ciphertext) < 64 + 32:
         raise ValueError("Ciphertext too short")
@@ -214,7 +214,7 @@ def decrypt(ciphertext: bytes, priv_key: int) -> bytes:
     S = scalar_mult(priv_key, R)
     K = _kdf(S)
 
-    if not verify_hmac(K, R_bytes + C, T):
+    if not verify_mac(K, R_bytes + C, T):
         raise ValueError("ECIES MAC verification failed — data integrity compromised")
 
     return _xor_stream(K, C)

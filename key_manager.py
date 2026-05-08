@@ -10,7 +10,7 @@ import time
 
 from crypto import rsa, ecc
 from crypto.sha256 import sha256
-from crypto.hmac_impl import hmac_sha256
+from crypto.hmac_impl import compute_mac
 import models
 
 # Master secret — in production this would be in a hardware HSM / env var
@@ -119,21 +119,21 @@ def get_ecc_public_key(user: dict) -> ecc.Point:
     return ecc.Point(int(user['ecc_pub_x'], 16), int(user['ecc_pub_y'], 16))
 
 
-# ── HMAC integrity tag ────────────────────────────────────────────────────────
+# ── SHA-256 MAC integrity tag ─────────────────────────────────────────────────
 
 _INTEGRITY_KEY = sha256(_MASTER_SECRET + b':integrity')
 
 
 def compute_user_hmac(user_id: int, username_enc: str, email_enc: str) -> str:
-    """Compute HMAC-SHA256 integrity tag for a user row."""
+    """Compute SHA-256 MAC integrity tag for a user row."""
     msg = f"{user_id}|{username_enc}|{email_enc}".encode()
-    return hmac_sha256(_INTEGRITY_KEY, msg).hex()
+    return compute_mac(_INTEGRITY_KEY, msg).hex()
 
 
 def compute_post_hmac(post_id_or_user: str, title_enc: str, content_enc: str) -> str:
-    """Compute HMAC-SHA256 integrity tag for a post row."""
+    """Compute SHA-256 MAC integrity tag for a post row."""
     msg = f"{post_id_or_user}|{title_enc}|{content_enc}".encode()
-    return hmac_sha256(_INTEGRITY_KEY, msg).hex()
+    return compute_mac(_INTEGRITY_KEY, msg).hex()
 
 
 def verify_user_integrity(user: dict) -> bool:

@@ -23,61 +23,48 @@ def init_db():
     c.executescript("""
     CREATE TABLE IF NOT EXISTS users (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        -- encrypted profile fields (RSA-OAEP)
         username_enc    TEXT NOT NULL UNIQUE,
         email_enc       TEXT NOT NULL,
         phone_enc       TEXT NOT NULL,
-        -- plain username index for login lookup (hashed for privacy)
         username_hash   TEXT NOT NULL UNIQUE,
-        -- password
         password_hash   TEXT NOT NULL,
         salt            TEXT NOT NULL,
-        -- keys: RSA for profile fields
         rsa_pub_e       TEXT NOT NULL,
         rsa_pub_n       TEXT NOT NULL,
-        rsa_priv_enc    TEXT NOT NULL,    -- private key XOR-masked with master key
-        -- keys: ECC for posts
+        rsa_priv_enc    TEXT NOT NULL,
         ecc_pub_x       TEXT NOT NULL,
         ecc_pub_y       TEXT NOT NULL,
-        ecc_priv_enc    TEXT NOT NULL,    -- private key XOR-masked
-        -- role
+        ecc_priv_enc    TEXT NOT NULL,
         role            TEXT NOT NULL DEFAULT 'user',
-        -- 2FA
-        totp_secret     TEXT NOT NULL,
-        totp_enabled    INTEGER NOT NULL DEFAULT 1,
-        -- HMAC integrity tag for this row
+        totp_secret     TEXT NOT NULL DEFAULT '',
+        totp_enabled    INTEGER NOT NULL DEFAULT 0,
+        pin_hash        TEXT,
+        pin_salt        TEXT,
         hmac_tag        TEXT NOT NULL,
-        -- session
         session_token   TEXT,
         session_expiry  REAL,
-        -- timestamps
         created_at      REAL NOT NULL,
         last_login      REAL
     );
-
     CREATE TABLE IF NOT EXISTS posts (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id         INTEGER NOT NULL REFERENCES users(id),
-        -- ECC-ECIES encrypted fields
         title_enc       TEXT NOT NULL,
         content_enc     TEXT NOT NULL,
-        -- HMAC integrity tag
         hmac_tag        TEXT NOT NULL,
         created_at      REAL NOT NULL,
         updated_at      REAL NOT NULL
     );
-
     CREATE TABLE IF NOT EXISTS key_store (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id         INTEGER NOT NULL REFERENCES users(id),
-        key_type        TEXT NOT NULL,       -- 'rsa' or 'ecc'
+        key_type        TEXT NOT NULL,
         key_version     INTEGER NOT NULL DEFAULT 1,
         pub_data        TEXT NOT NULL,
         priv_enc        TEXT NOT NULL,
         active          INTEGER NOT NULL DEFAULT 1,
         created_at      REAL NOT NULL
     );
-
     CREATE TABLE IF NOT EXISTS audit_log (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id         INTEGER,
@@ -87,6 +74,12 @@ def init_db():
         ts              REAL NOT NULL
     );
     """)
+
+    # Migration: add new columns to existing databases
+    existing_cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    for col, defn in [("pin_hash", "TEXT"), ("pin_salt", "TEXT")]:
+        if col not in existing_cols:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
 
     conn.commit()
     conn.close()
@@ -192,6 +185,17 @@ def update_user_keys(user_id: int, rsa_pub_e, rsa_pub_n, rsa_priv_enc,
 def update_user_role(user_id: int, role: str):
     conn = get_conn()
     conn.execute("UPDATE users SET role=? WHERE id=?", (role, user_id))
+    conn.commit()
+    conn.close()
+
+
+def update_user_pin(user_id: int, pin_hash: str, pin_salt: str):
+    """Save the SHA-256 hashed 2FA PIN for a user."""
+    conn = get_conn()
+    conn.execute(
+        "UPDATE users SET pin_hash=?, pin_salt=? WHERE id=?",
+        (pin_hash, pin_salt, user_id)
+    )
     conn.commit()
     conn.close()
 

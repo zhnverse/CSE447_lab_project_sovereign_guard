@@ -2,13 +2,18 @@
 Sovereign Guard — Secure System for User Data and Social Posts
 Main Flask Application
 
+Cryptographic Algorithms (all implemented from scratch):
+  1. RSA-2048  — Profile field encryption (Lab 5 style)
+  2. ECC P-256 — Post content encryption via ECIES (Lab 7 style)
+  3. SHA-256   — Password hashing, PIN-based 2FA, MAC integrity, session tokens (Lab 6 style)
+
 Features:
-  - RSA-2048 OAEP encryption for user profile fields (from scratch)
-  - ECC P-256 ECIES encryption for post content (from scratch)
-  - SHA-256 + HMAC-SHA256 password hashing (from scratch)
-  - TOTP 2FA (from scratch)
-  - HMAC-SHA256 data integrity tags (from scratch)
-  - HMAC-signed session tokens (from scratch)
+  - RSA-2048 OAEP encryption for user profile fields
+  - ECC P-256 ECIES encryption for post content
+  - SHA-256 password hashing with salt
+  - SHA-256 PIN-based two-factor authentication
+  - SHA-256 MAC data integrity tags
+  - SHA-256 signed session tokens
   - Role-Based Access Control (Admin / User)
   - Key management and rotation
 """
@@ -26,8 +31,8 @@ import models
 import key_manager
 from crypto import rsa, ecc
 from crypto.hash_password import hash_password, verify_password
-from crypto.totp import generate_totp_secret, get_totp_code, verify_totp, get_totp_uri
-from crypto.hmac_impl import hmac_sha256, verify_hmac
+from crypto.totp import hash_pin, verify_pin, generate_pin_salt
+from crypto.hmac_impl import compute_mac, verify_mac
 from crypto.sha256 import sha256
 
 app = Flask(__name__)
@@ -48,12 +53,12 @@ TOKEN_HMAC_KEY = sha256(b'SovereignGuardSessionKey:v1')
 
 def _make_token(user_id: int, role: str, expiry: float) -> str:
     """
-    Create HMAC-SHA256 signed session token.
-    Format: base64(json_payload) + '.' + hmac_hex
+    Create SHA-256 MAC signed session token.
+    Format: base64(json_payload) + '.' + mac_hex
     """
     payload = json.dumps({'uid': user_id, 'role': role, 'exp': expiry}).encode()
     b64 = base64.urlsafe_b64encode(payload).decode()
-    tag = hmac_sha256(TOKEN_HMAC_KEY, payload).hex()
+    tag = compute_mac(TOKEN_HMAC_KEY, payload).hex()
     return f"{b64}.{tag}"
 
 
@@ -65,8 +70,8 @@ def _verify_token(token: str):
     try:
         b64, tag = token.rsplit('.', 1)
         payload = base64.urlsafe_b64decode(b64 + '==')
-        if not verify_hmac(TOKEN_HMAC_KEY, payload, bytes.fromhex(tag)):
-            raise ValueError("Token HMAC invalid")
+        if not verify_mac(TOKEN_HMAC_KEY, payload, bytes.fromhex(tag)):
+            raise ValueError("Token MAC invalid")
         data = json.loads(payload)
         if data['exp'] < time.time():
             raise ValueError("Token expired")
@@ -209,10 +214,7 @@ def register():
         email_enc    = rsa.encrypt(email.encode(), rsa_pub).hex()
         phone_enc    = rsa.encrypt((phone or 'N/A').encode(), rsa_pub).hex()
 
-        # Generate TOTP secret
-        totp_secret = generate_totp_secret()
-
-        # Compute HMAC integrity tag
+        # Compute SHA-256 MAC integrity tag
         hmac_tag = key_manager.compute_user_hmac(0, username_enc, email_enc)
 
         # Determine role (first user = admin)
@@ -229,8 +231,8 @@ def register():
             **rsa_keys,
             **ecc_keys,
             'role':          role_assigned,
-            'totp_secret':   totp_secret,
-            'totp_enabled':  1,
+            'totp_secret':   '',     # not used
+            'totp_enabled':  0,
             'hmac_tag':      hmac_tag,
             'created_at':    time.time(),
         }
@@ -242,12 +244,11 @@ def register():
 
         models.log_action(user_id, 'REGISTER', f'role={role_assigned}', request.remote_addr)
 
-        # Store TOTP secret in flask session for the setup page
-        flask_session['totp_setup_secret'] = totp_secret
-        flask_session['totp_setup_uid']    = user_id
-        flask_session['totp_setup_user']   = username
+        # Store user_id in flask session for PIN setup
+        flask_session['pin_setup_uid']  = user_id
+        flask_session['pin_setup_user'] = username
 
-        flash('Account created! Set up your 2FA below.', 'success')
+        flash('Account created! Set your 2FA PIN below.', 'success')
         return redirect(url_for('setup_2fa'))
 
     return render_template('register.html')
@@ -255,30 +256,32 @@ def register():
 
 @app.route('/setup-2fa', methods=['GET', 'POST'])
 def setup_2fa():
-    secret  = flask_session.get('totp_setup_secret')
-    user_id = flask_session.get('totp_setup_uid')
-    uname   = flask_session.get('totp_setup_user', 'user')
+    user_id = flask_session.get('pin_setup_uid')
+    uname   = flask_session.get('pin_setup_user', 'user')
 
-    if not secret or not user_id:
+    if not user_id:
         return redirect(url_for('login'))
 
-    totp_uri = get_totp_uri(secret, uname)
-
     if request.method == 'POST':
-        code = request.form.get('code', '').strip()
-        if verify_totp(secret, code):
-            flask_session.pop('totp_setup_secret', None)
-            flask_session.pop('totp_setup_uid', None)
-            flask_session.pop('totp_setup_user', None)
-            flash('2FA verified! Please log in.', 'success')
-            return redirect(url_for('login'))
-        else:
-            flash('Invalid code. Try again.', 'error')
+        pin     = request.form.get('pin', '').strip()
+        confirm = request.form.get('confirm_pin', '').strip()
 
-    # Current TOTP code for demo display
-    current_code = get_totp_code(secret)
-    return render_template('setup_2fa.html', secret=secret,
-                            totp_uri=totp_uri, current_code=current_code)
+        if not pin.isdigit() or len(pin) != 6:
+            flash('PIN must be exactly 6 digits.', 'error')
+            return render_template('setup_2fa.html', username=uname)
+        if pin != confirm:
+            flash('PINs do not match. Try again.', 'error')
+            return render_template('setup_2fa.html', username=uname)
+
+        pin_hash, pin_salt = hash_pin(pin)
+        models.update_user_pin(user_id, pin_hash, pin_salt)
+
+        flask_session.pop('pin_setup_uid', None)
+        flask_session.pop('pin_setup_user', None)
+        flash('2FA PIN set! Please log in.', 'success')
+        return redirect(url_for('login'))
+
+    return render_template('setup_2fa.html', username=uname)
 
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -319,12 +322,12 @@ def verify_2fa():
     if not user:
         return redirect(url_for('login'))
 
-    # Current code for demo
-    current_code = get_totp_code(user['totp_secret'])
-
     if request.method == 'POST':
-        code = request.form.get('code', '').strip()
-        if verify_totp(user['totp_secret'], code):
+        pin = request.form.get('pin', '').strip()
+        pin_hash = user.get('pin_hash', '')
+        pin_salt = user.get('pin_salt', '')
+
+        if pin_hash and verify_pin(pin, pin_hash, pin_salt):
             role = flask_session.pop('pending_role', 'user')
             flask_session.pop('pending_uid', None)
             flask_session.pop('pending_pw_hash', None)
@@ -336,9 +339,9 @@ def verify_2fa():
             return resp
         else:
             models.log_action(uid, '2FA_FAIL', '', request.remote_addr)
-            flash('Invalid 2FA code. Please try again.', 'error')
+            flash('Invalid PIN. Please try again.', 'error')
 
-    return render_template('verify_2fa.html', current_code=current_code)
+    return render_template('verify_2fa.html')
 
 
 @app.route('/logout', methods=['POST'])

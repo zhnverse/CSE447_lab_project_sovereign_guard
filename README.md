@@ -1,28 +1,26 @@
 # 🛡 Sovereign Guard
 
-**Secure System for User Data and Social Posts using RSA/ECC**
+**Secure System for User Data and Social Posts**  
 CSE447 — Cryptography and Cryptanalysis | Spring 2026
 
 ---
 
 ## Overview
 
-Sovereign Guard is a full-stack secure social platform built with **Python + Flask + SQLite**.
-All cryptographic algorithms are implemented **from scratch** — no built-in framework encryption functions are used.
+Sovereign Guard is a full-stack secure social platform built with **Python + Flask + SQLite**.  
+All cryptographic algorithms are implemented **entirely from scratch** — no built-in encryption functions or crypto libraries are used, as required by the CSE447 lab specification.
 
 ---
 
-## Cryptographic Architecture
+## Cryptographic Algorithms
 
-| Component | Algorithm | Implementation |
+Exactly **3 algorithms** are used, each matching the corresponding lab notebook:
+
+| Algorithm | Lab Notebook | Used For |
 |---|---|---|
-| Profile encryption (username, email, phone) | **RSA-2048 OAEP** | From scratch (Miller-Rabin primality, modular exp, MGF1) |
-| Post encryption (title, content) | **ECC P-256 ECIES** | From scratch (point arithmetic, scalar mult, XOR stream) |
-| Password storage | **PBKDF2-SHA256** | From scratch (iterated HMAC-SHA256) |
-| Data integrity | **HMAC-SHA256** | From scratch (RFC 2104) |
-| Two-factor auth | **TOTP RFC 6238** | From scratch (HMAC-SHA1, Base32) |
-| Session tokens | **HMAC-SHA256 signed** | From scratch |
-| Hashing primitive | **SHA-256** | From scratch (FIPS 180-4) |
+| **RSA-2048** | `CE447_Lab_5_RSA.ipynb` | Profile field encryption (username, email, phone) |
+| **ECC P-256 (ECIES)** | `CSE447_Lab_7_ECC.ipynb` | Post content encryption |
+| **SHA-256** | `CSE447_Lab_6_Hashing.ipynb` | Password hashing, 2FA PIN, MAC integrity, session tokens |
 
 ---
 
@@ -30,109 +28,174 @@ All cryptographic algorithms are implemented **from scratch** — no built-in fr
 
 ```
 sovereign_guard/
-├── app.py                  # Flask application & routes
-├── models.py               # SQLite schema & DB helpers
+├── app.py                  # Flask application & all routes
+├── models.py               # SQLite schema & database helpers
 ├── key_manager.py          # Key generation, wrapping, rotation
-├── requirements.txt        # Only Flask needed
+├── requirements.txt        # Only Flask is needed (no crypto libs)
 ├── crypto/
+│   ├── __init__.py
 │   ├── sha256.py           # SHA-256 from scratch (FIPS 180-4)
-│   ├── hmac_impl.py        # HMAC-SHA256 from scratch (RFC 2104)
-│   ├── hash_password.py    # PBKDF2-SHA256 from scratch
-│   ├── rsa.py              # RSA-2048 OAEP from scratch
-│   ├── ecc.py              # ECC P-256 ECIES from scratch
-│   └── totp.py             # TOTP + SHA-1 + Base32 from scratch
+│   ├── hmac_impl.py        # SHA-256 MAC (data integrity)
+│   ├── hash_password.py    # SHA-256 + salt password hashing (Lab 6)
+│   ├── rsa.py              # RSA-2048 OAEP from scratch (Lab 5)
+│   ├── ecc.py              # ECC P-256 ECIES from scratch (Lab 7)
+│   └── totp.py             # SHA-256 PIN-based 2FA
 ├── templates/
 │   ├── base.html
 │   ├── index.html          # Landing page
-│   ├── register.html       # Registration
+│   ├── register.html       # User registration
 │   ├── login.html          # Login
-│   ├── setup_2fa.html      # TOTP setup with QR code
-│   ├── verify_2fa.html     # TOTP entry
+│   ├── setup_2fa.html      # 2FA PIN setup
+│   ├── verify_2fa.html     # 2FA PIN entry
 │   ├── feed.html           # Post feed
 │   ├── post_new.html       # Create post
 │   ├── post_edit.html      # Edit post
 │   ├── profile.html        # View profile
 │   ├── profile_edit.html   # Edit profile
-│   ├── error.html          # 403/404
+│   ├── error.html          # 403/404 error page
 │   └── admin/
 │       ├── users.html      # Admin: user management
 │       ├── keys.html       # Admin: key management & rotation
 │       └── logs.html       # Admin: audit log
 └── static/
-    ├── style.css           # Premium dark-mode UI
+    ├── style.css           # Dark-mode UI
     └── app.js              # Frontend interactions
 ```
 
 ---
 
-## Setup & Run
+## ⚙️ How to Run
+
+### Prerequisites
+
+- Python 3.8 or higher
+- pip
+
+### Step 1 — Clone the repository
 
 ```bash
-# 1. Install dependency
-pip3 install flask
+git clone https://github.com/zhnverse/CSE447-SecureGuard.git
+cd CSE447-SecureGuard
+```
 
-# 2. Run the server
-cd sovereign_guard
+### Step 2 — Install dependencies
+
+```bash
+pip install flask
+```
+
+> No other packages are required. All cryptographic code is implemented from scratch.
+
+### Step 3 — (Optional) Set environment variables
+
+```bash
+export SG_FLASK_SECRET="your-flask-secret-key"
+export SG_MASTER_SECRET="your-master-key-for-key-wrapping"
+```
+
+> If skipped, default development secrets are used automatically.
+
+### Step 4 — Run the application
+
+```bash
 python3 app.py
 ```
 
-Open **http://localhost:5000** in your browser.
+### Step 5 — Open in your browser
+
+```
+http://localhost:5000
+```
 
 ---
 
-## First-Time Use
+## 🚀 First-Time Usage Guide
 
-1. **Register** — the **first** registered account automatically becomes **Admin**
-2. On the **2FA Setup** page, note the TOTP secret (use with Google Authenticator or enter displayed code)
-3. **Login** → enter TOTP code → access the feed
-4. Admin can manage users, rotate keys, and view audit logs at `/admin/*`
+1. **Register an account**
+   - Go to `http://localhost:5000/register`
+   - Fill in username, email, phone, and password
+   - ⚠️ The **first** registered account is automatically assigned the **Admin** role
+
+2. **Set your 2FA PIN**
+   - After registration you will be redirected to the 2FA setup page
+   - Enter and confirm a **6-digit PIN** — this is your second factor
+   - This PIN is stored as a SHA-256 hash (never in plaintext)
+
+3. **Log in**
+   - Enter your username and password
+   - Enter your 6-digit 2FA PIN when prompted
+   - You will be redirected to the secure feed
+
+4. **Create posts**
+   - Click **New Post** on the feed page
+   - Title and content are automatically **encrypted with ECC** before being saved
+
+5. **View your profile**
+   - Your profile fields are **encrypted with RSA** in the database
+   - They are decrypted on-the-fly when you view your profile
 
 ---
 
-## Security Features
+## 🔐 Security Features
 
-### Encryption
-- **RSA-2048**: Each user gets a unique key pair at registration. Public key encrypts profile fields; private key is XOR-masked with a wrap key derived from master secret + password hash.
-- **ECC P-256 ECIES**: Each user gets a unique ECC key pair. Posts encrypted with ephemeral ECDH + XOR stream keyed by SHA-256 of shared secret.
+### 1. Asymmetric Encryption (RSA-2048)
+- Every user gets a unique 2048-bit RSA key pair at registration
+- Profile fields (username, email, phone) are encrypted with the public key
+- The private key is XOR-masked with a wrapping key derived from `SHA-256(master_secret + password_hash)` and stored encrypted in the database
 
-### Integrity
-- Every user row and post has an **HMAC-SHA256** tag. Verified on every read. Tampering is detected and flagged in the UI.
+### 2. Asymmetric Encryption (ECC P-256 via ECIES)
+- Every user gets a unique ECC key pair at registration
+- Posts are encrypted using Ephemeral ECDH + XOR stream cipher keyed by `SHA-256(shared_secret)`
+- Implemented using the Lab 7 `point_add` (unified addition/doubling) and `scalar_mult` (double-and-add)
 
-### Password Security
-- Passwords hashed with **PBKDF2-SHA256** (10,000 iterations) + 256-bit random salt.
+### 3. SHA-256 (All Other Security)
+- **Password hashing**: `SHA-256(salt + password + salt)` with a 256-bit random salt
+- **2FA PIN**: 6-digit PIN stored as `SHA-256(salt + pin + salt)`
+- **Data integrity MAC**: `SHA-256(key + message + key)` tag on every row
+- **Session tokens**: Signed with SHA-256 MAC, stored as `HttpOnly` cookies
 
-### Two-Factor Authentication
-- TOTP per RFC 6238, using HMAC-SHA1 and Base32 — all implemented from scratch.
-- ±1 time step (30s) tolerance for clock drift.
-
-### Session Management
-- Session token = `base64(JSON payload) + HMAC-SHA256 signature`
-- Stored as `HttpOnly` cookie. Verified on every protected request.
-- 24-hour expiry.
-
-### Role-Based Access Control
-- **Admin**: view all users, manage keys, rotate keys, view audit logs, delete any post, assign roles
-- **User**: create/edit/delete own posts, view/edit own profile
+### Role-Based Access Control (RBAC)
+| Role | Permissions |
+|------|------------|
+| **Admin** | View all users, rotate keys, view audit logs, delete any post, assign roles |
+| **User** | Create/edit/delete own posts, view/edit own profile |
 
 ### Key Management
 - Per-user RSA and ECC key pairs stored encrypted in the database
-- Admin-triggered key rotation: generates new keys, re-encrypts all profile fields and posts, archives old key versions
+- Admin can trigger **key rotation**: generates new keys, re-encrypts all data, archives old key versions
 
 ---
 
-## Database Schema
+## 🗄️ Database Schema
 
-All sensitive fields stored as **hex-encoded ciphertext**:
+All sensitive data stored as hex-encoded ciphertext — **nothing is in plaintext**:
 
 ```
-users: username_enc, email_enc, phone_enc (RSA ciphertext)
-       rsa_priv_enc, ecc_priv_enc (XOR-wrapped private keys)
-       password_hash, salt (PBKDF2)
-       hmac_tag (HMAC-SHA256 integrity)
+users:
+  username_enc   → RSA-2048 ciphertext
+  email_enc      → RSA-2048 ciphertext
+  phone_enc      → RSA-2048 ciphertext
+  rsa_priv_enc   → XOR-masked RSA private key
+  ecc_priv_enc   → XOR-masked ECC private key
+  password_hash  → SHA-256 hash with salt
+  pin_hash       → SHA-256 hashed 2FA PIN
+  hmac_tag       → SHA-256 MAC integrity tag
 
-posts: title_enc, content_enc (ECC ECIES ciphertext)
-       hmac_tag (HMAC-SHA256 integrity)
+posts:
+  title_enc      → ECC ECIES ciphertext
+  content_enc    → ECC ECIES ciphertext
+  hmac_tag       → SHA-256 MAC integrity tag
 
-key_store: versioned key archive for rotation history
-audit_log: all security events with timestamp and IP
+key_store:       → Versioned key archive (rotation history)
+audit_log:       → All security events with timestamp and IP
 ```
+
+---
+
+## 📚 Lab Notebook Alignment
+
+| Lab | Algorithm | Key Functions Used |
+|-----|-----------|-------------------|
+| Lab 5 (RSA) | RSA-2048 | `extended_gcd`, `mod_inverse`, `_miller_rabin`, `_random_prime`, `_mod_exp` |
+| Lab 7 (ECC) | ECC P-256 | `point_add` (unified), `scalar_mult` (double-and-add), `inverse_mod` |
+| Lab 6 (Hashing) | SHA-256 | `sha256(salt + data + salt)` for passwords, PIN, MAC |
